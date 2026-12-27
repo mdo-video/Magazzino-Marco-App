@@ -62,5 +62,16 @@ jobs:
           badging="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$tmp/Magazzino-Marco.apk")"
           grep -Fq "package: name='it.inventario.magazzino_marco' versionCode='$code' versionName='$version'" <<< "$badging"
           printf '%s\n' "$NOTES" > "$tmp/notes.md"
-          sha256sum "$tmp/Magazzino-Marco.apk"
-          gh release create "$TAG" "$tmp/Magazzino-Marco.apk" --repo "$GITHUB_REPOSITORY" --target main --title "Magazzino Marco $version" --notes-file "$tmp/notes.md"
+          apk_sha="$(sha256sum "$tmp/Magazzino-Marco.apk" | cut -d' ' -f1)"
+          bytes="$(stat -c%s "$tmp/Magazzino-Marco.apk")"
+          min="$(sed -n "s/^sdkVersion:'\([0-9]*\)'$/\1/p" <<< "$badging")"
+          target="$(sed -n "s/^targetSdkVersion:'\([0-9]*\)'$/\1/p" <<< "$badging")"
+          encoded="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1],safe=""))' "$TAG")"
+          test -n "$min" && test -n "$target"
+          jq -n --arg repo "Magazzino-Marco-App" --arg version "$version" --argjson code "$code" \
+            --argjson bytes "$bytes" --argjson min "$min" --argjson target "$target" \
+            --arg sha "$apk_sha" --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$encoded/Magazzino-Marco.apk" \
+            --arg notes "$NOTES" --arg signer "5fd5c16367af2c2b3ddb91abbf7b01272bc8c4dd157e54a7790ce7951d4a2808" \
+            '{schema:1,repo:$repo,apps:[{name:"Magazzino Marco",package:"it.inventario.magazzino_marco",version:$version,code:$code,min:$min,target:$target,bytes:$bytes,sha256:$sha,signer:$signer,url:$url,notes:$notes}]}' > "$tmp/mdo-update.json"
+          echo "APK SHA-256: $apk_sha"
+          gh release create "$TAG" "$tmp/Magazzino-Marco.apk" "$tmp/mdo-update.json" --repo "$GITHUB_REPOSITORY" --target main --title "Magazzino Marco $version" --notes-file "$tmp/notes.md"
