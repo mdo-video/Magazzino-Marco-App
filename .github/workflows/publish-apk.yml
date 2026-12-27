@@ -1,0 +1,66 @@
+name: Pubblica APK verificato
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag completo (v1.0.20+103)
+        required: true
+        type: string
+      archive_sha256:
+        description: SHA-256 dell'artefatto ZIP GitHub Actions
+        required: true
+        type: string
+      notes:
+        description: Note di rilascio
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency:
+  group: magazzino-public-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'mdo-video/Magazzino-Marco-App' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'build-tools;36.0.0'
+      - name: Verifica artefatto e pubblica il solo APK
+        env:
+          ARTIFACT_URL: ${{ secrets.PUBLIC_APK_ARTIFACT_URL }}
+          ARCHIVE_SHA: ${{ inputs.archive_sha256 }}
+          TAG: ${{ inputs.tag }}
+          NOTES: ${{ inputs.notes }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          set +x
+          test -n "$ARTIFACT_URL"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]]
+          [[ "$ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$ARTIFACT_URL" == https://sdmntpr*.oaiusercontent.com/files/* ]]
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "La release esiste già; non verrà modificata."
+            exit 1
+          fi
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --max-time 120 --output "$tmp/artifact.zip" "$ARTIFACT_URL"
+          unset ARTIFACT_URL
+          echo "$ARCHIVE_SHA  $tmp/artifact.zip" | sha256sum -c -
+          unzip -p "$tmp/artifact.zip" Magazzino-Marco.apk > "$tmp/Magazzino-Marco.apk"
+          test -s "$tmp/Magazzino-Marco.apk"
+          cert="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$tmp/Magazzino-Marco.apk")"
+          printf '%s\n' "$cert"
+          grep -q 'Signer #1 certificate SHA-256 digest: 5fd5c16367af2c2b3ddb91abbf7b01272bc8c4dd157e54a7790ce7951d4a2808' <<< "$cert"
+          version="${TAG#v}"
+          version="${version%%+*}"
+          code="${TAG##*+}"
+          badging="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$tmp/Magazzino-Marco.apk")"
+          grep -Fq "package: name='it.inventario.magazzino_marco' versionCode='$code' versionName='$version'" <<< "$badging"
+          printf '%s\n' "$NOTES" > "$tmp/notes.md"
+          sha256sum "$tmp/Magazzino-Marco.apk"
+          gh release create "$TAG" "$tmp/Magazzino-Marco.apk" --repo "$GITHUB_REPOSITORY" --target main --title "Magazzino Marco $version" --notes-file "$tmp/notes.md"
